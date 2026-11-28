@@ -37,7 +37,11 @@ use pet_icon::Theme;
 use pet_view::PetView;
 use pet_window::{PET_HEIGHT, PET_WIDTH, PetWindow};
 
+/// Tick rate while the pet moves on screen.
 const TICK_SECONDS: f64 = 1.0 / 60.0;
+/// Longest gap between ticks while the pet stands still: how long a
+/// request, a cursor over the pet or a Dock reveal may wait to be noticed.
+const STILL_TICK_SECONDS: f64 = 0.1;
 /// A press that moves less than this is a click, not a drag.
 const DRAG_THRESHOLD: f64 = 3.0;
 /// How often to check whether the system switched between light and dark.
@@ -65,19 +69,28 @@ pub fn run() -> Result<(), String> {
     application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
 
     let app = Rc::new_cyclic(|weak| RefCell::new(App::new(mtm, weak.clone(), inbox)));
-    let tick = RcBlock::new(move |_timer: NonNull<NSTimer>| {
-        // A panic here would abort the app, so skip a frame instead.
-        if let Ok(mut app) = app.try_borrow_mut() {
-            app.tick();
-        }
-    });
-    // SAFETY: the block only touches main-thread state, and the timer is
-    // scheduled on the main run loop.
-    let _timer =
-        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(TICK_SECONDS, true, &tick) };
+    schedule_tick(app, TICK_SECONDS);
 
     application.run();
     Ok(())
+}
+
+/// Runs one tick after `delay` seconds; each tick schedules the next one
+/// at the rate it asks for, so a still pet wakes the app rarely.
+fn schedule_tick(app: Rc<RefCell<App>>, delay: f64) {
+    let tick = RcBlock::new(move |_timer: NonNull<NSTimer>| {
+        // A panic here would abort the app, so skip a frame instead.
+        let next = match app.try_borrow_mut() {
+            Ok(mut app) => app.tick(),
+            Err(_) => TICK_SECONDS,
+        };
+        schedule_tick(app.clone(), next);
+    });
+    // SAFETY: the block only touches main-thread state, and the timer is
+    // scheduled on the main run loop. A one-shot timer releases the block
+    // after firing.
+    let _timer =
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(delay, false, &tick) };
 }
 
 fn prepare_data_dir() -> Result<(), String> {
@@ -161,7 +174,9 @@ impl App {
         app
     }
 
-    fn tick(&mut self) {
+    /// Advances everything by one frame and returns the seconds until the
+    /// next tick is needed.
+    fn tick(&mut self) -> f64 {
         let now = Instant::now();
         // Clamp so a stalled run loop (sleep, menu tracking) does not teleport the pet.
         let dt = now.duration_since(self.last_tick).as_secs_f64().min(0.1);
@@ -193,6 +208,11 @@ impl App {
             self.theme_checked = now;
             self.follow_theme();
         }
+
+        if self.press.is_some() || !self.motion.is_still(bounds) {
+            return TICK_SECONDS;
+        }
+        pet::next_frame_in(self.anim, elapsed).clamp(TICK_SECONDS, STILL_TICK_SECONDS)
     }
 
     /// Redraws the menu bar icon when the system switches light/dark.

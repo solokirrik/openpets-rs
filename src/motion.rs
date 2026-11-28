@@ -99,6 +99,15 @@ impl Motion {
         matches!(self.activity, Activity::Drag { .. })
     }
 
+    /// True while the pet stays where it is: standing idle or reacting on
+    /// the floor, so only its sprite frame changes.
+    pub fn is_still(&self, bounds: Bounds) -> bool {
+        matches!(
+            self.activity,
+            Activity::Idle { .. } | Activity::React { .. }
+        ) && self.y >= bounds.floor_y
+    }
+
     pub fn react(&mut self, reaction: Reaction) {
         if self.is_dragging() {
             return;
@@ -285,6 +294,33 @@ mod tests {
         );
         assert!((BOUNDS.min_x..=BOUNDS.max_x).contains(&motion.x));
         assert_eq!(motion.y, BOUNDS.floor_y);
+    }
+
+    #[test]
+    fn still_only_while_standing_or_reacting_on_the_floor() {
+        let mut motion = Motion::new(150.0, 40.0, 7);
+        assert!(motion.is_still(BOUNDS));
+        motion.react(Reaction::Waving);
+        assert!(motion.is_still(BOUNDS));
+
+        let raised = Bounds {
+            floor_y: 80.0,
+            ..BOUNDS
+        };
+        motion.tick(1.0 / 60.0, raised);
+        assert!(!motion.is_still(raised), "stepping up onto the Dock");
+
+        motion.start_drag();
+        assert!(!motion.is_still(BOUNDS));
+        motion.end_drag();
+        assert!(!motion.is_still(BOUNDS), "falling");
+
+        let mut walker = Motion::new(150.0, 40.0, 7);
+        let walked = (0..60 * 60).any(|_| {
+            walker.tick(1.0 / 60.0, BOUNDS);
+            walker.x != 150.0 && !walker.is_still(BOUNDS)
+        });
+        assert!(walked);
     }
 
     #[test]

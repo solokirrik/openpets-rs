@@ -67,6 +67,10 @@ pub struct PetWindow {
     image: Option<Retained<NSImage>>,
     rows: f64,
     ignores_mouse: bool,
+    /// What is on screen, so unchanged frames cost no layer commit or
+    /// window move.
+    frame: Option<(u32, u32)>,
+    origin: Option<(f64, f64)>,
 }
 
 impl PetWindow {
@@ -119,6 +123,8 @@ impl PetWindow {
             image: None,
             rows: 9.0,
             ignores_mouse: true,
+            frame: None,
+            origin: None,
         }
     }
 
@@ -145,6 +151,8 @@ impl PetWindow {
         });
         self.rows = rows;
         self.image = Some(image);
+        // The row count may differ, so the next frame must be set again.
+        self.frame = None;
         eprintln!("[pet-window] spritesheet loaded with {rows} rows");
         Ok(())
     }
@@ -155,7 +163,11 @@ impl PetWindow {
         Some((image, self.rows as usize))
     }
 
-    pub fn show_frame(&self, row: u32, column: u32) {
+    pub fn show_frame(&mut self, row: u32, column: u32) {
+        if self.frame == Some((row, column)) {
+            return;
+        }
+        self.frame = Some((row, column));
         let width = 1.0 / COLUMNS;
         let height = 1.0 / self.rows;
         // contentsRect is in unit coordinates with the origin at the
@@ -167,7 +179,11 @@ impl PetWindow {
     }
 
     /// Places the pet's bottom-left corner at screen point (`x`, `y`).
-    pub fn move_pet_to(&self, x: f64, y: f64) {
+    pub fn move_pet_to(&mut self, x: f64, y: f64) {
+        if self.origin == Some((x, y)) {
+            return;
+        }
+        self.origin = Some((x, y));
         self.panel.setFrameOrigin(NSPoint::new(x - PET_INSET_X, y));
     }
 

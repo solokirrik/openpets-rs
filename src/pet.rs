@@ -51,6 +51,13 @@ pub fn frame_at(anim: Anim, elapsed: f64) -> (u32, u32) {
     (sprite.row, column as u32)
 }
 
+/// Seconds from `elapsed` until `anim` shows its next frame.
+pub fn next_frame_in(anim: Anim, elapsed: f64) -> f64 {
+    let sprite = sprite_row(anim);
+    let frame_secs = sprite.duration_secs / f64::from(sprite.frames);
+    frame_secs - elapsed.max(0.0) % frame_secs
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PetEntry {
     pub id: String,
@@ -152,6 +159,24 @@ fn read_pet(folder: &Path) -> Result<PetEntry, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_frame_is_when_frame_at_changes() {
+        for anim in [Anim::Idle, Anim::Waving, Anim::Review] {
+            for elapsed in [0.0, 0.05, 0.4, 3.3] {
+                let wait = next_frame_in(anim, elapsed);
+                assert!(wait > 0.0);
+                assert_eq!(
+                    frame_at(anim, elapsed + wait * 0.9),
+                    frame_at(anim, elapsed)
+                );
+                assert_ne!(
+                    frame_at(anim, elapsed + wait + 1e-6),
+                    frame_at(anim, elapsed)
+                );
+            }
+        }
+    }
 
     fn write_pet(root: &Path, folder: &str, manifest: &str) {
         let dir = root.join(folder);
